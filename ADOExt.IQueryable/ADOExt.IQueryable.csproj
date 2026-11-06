@@ -3,11 +3,13 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
     <RootNamespace>MagicEastern.ADOExt.IQueryable</RootNamespace>
-    <Version>4.0.0-rc2</Version>
+    <Version>4.0.1</Version>
     <Authors>Kevin Jin</Authors>
     <Description>Add IQueryable extention for MagicEastern.ADOExt.Sql.</Description>
     <PackageTags>ORM Database ADO.NET Extension</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <AssemblyName>MagicEastern.ADOExt.IQueryable</AssemblyName>
+    <AssemblyTitle>MagicEastern.ADOExt.IQueryable</AssemblyTitle>
   </PropertyGroup>
 
   <ItemGroup>
