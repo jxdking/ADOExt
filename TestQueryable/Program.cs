@@ -17,12 +17,12 @@ namespace TestQueryable
 
         static DBServiceManager DBManager;
 
-        static readonly string SqlConnString = "data source=localhost;initial catalog=AdventureWorks2019;integrated security=SSPI;persist security info=False;packet size=4096";
+        static readonly string SqlConnString = "data source=localhost;initial catalog=AdventureWorks2019;integrated security=SSPI;persist security info=False;packet size=4096;TrustServerCertificate=True";
 
         static void Main(string[] args)
         {
             var sc = new ServiceCollection();
-            sc.AddDBServiceManager().AddDatabase("mydb", () => new System.Data.SqlClient.SqlConnection(SqlConnString));
+            sc.AddDBServiceManager().AddDatabase("mydb", () => new Microsoft.Data.SqlClient.SqlConnection(SqlConnString));
             var sp = sc.BuildServiceProvider();
             DBManager = sp.GetService<DBServiceManager>();
             TestMethod1();
@@ -42,6 +42,7 @@ namespace TestQueryable
                     .OrderByDescending(i => i.SalesOrderNumber);
 
                 var sql = ret.ToSql();
+                var res = ret.ToList();
                 Console.WriteLine("done");
             }
 

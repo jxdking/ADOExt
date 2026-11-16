@@ -1,7 +1,7 @@
 ﻿using MagicEastern.ADOExt.Common.SqlServer;
 using System;
 using System.Collections.Generic;
-using System.Data.SqlClient;
+using Microsoft.Data.SqlClient;
 using System.Text;
 
 namespace MagicEastern.ADOExt.SqlServer
