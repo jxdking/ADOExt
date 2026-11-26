@@ -3,12 +3,29 @@ using System.Data;
 
 namespace MagicEastern.ADOExt.Common.SqlServer
 {
+    /// <summary>
+    /// The SQL Server implementation of <see cref="SqlResolverBase" />. Builds qualified
+    /// table names and generates the column metadata query for SQL Server databases.
+    /// </summary>
+    /// <typeparam name="TParameter">The parameter type. Must implement <see cref="IDbDataParameter" /> and have a parameterless constructor.</typeparam>
     public class SqlResolverCommon<TParameter> : SqlResolverBase
         where TParameter : IDbDataParameter, new()
     {
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SqlResolverCommon{TParameter}" /> class.
+        /// </summary>
+        /// <param name="sp">The service provider used to resolve the SQL templates.</param>
         public SqlResolverCommon(IServiceProvider sp) : base(sp)
         { }
 
+        /// <summary>
+        /// Generates the SQL statement that queries the column metadata of the specified
+        /// table from the <c>INFORMATION_SCHEMA</c> views.
+        /// </summary>
+        /// <param name="table">The name of the table.</param>
+        /// <param name="schema">The schema of the table. May be <see langword="null" /> or empty.</param>
+        /// <returns>The SQL statement that queries the column metadata.</returns>
+        /// <exception cref="ArgumentNullException">The table name is null or empty.</exception>
         public override Sql ColumnMetaDataFromTable(string table, string schema)
         {
             if (string.IsNullOrEmpty(table))
@@ -53,6 +70,13 @@ namespace MagicEastern.ADOExt.Common.SqlServer
         }
 
 
+        /// <summary>
+        /// Builds the qualified table name for the specified table and schema, using the
+        /// <c>[schema].[table]</c> format.
+        /// </summary>
+        /// <param name="table">The name of the table.</param>
+        /// <param name="schema">The schema of the table. May be <see langword="null" /> or empty.</param>
+        /// <returns>The qualified table name.</returns>
         public override string GetTableName(string table, string schema)
         {
             string tablename = "[" + table + "]";

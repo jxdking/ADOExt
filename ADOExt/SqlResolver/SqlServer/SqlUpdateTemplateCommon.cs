@@ -4,6 +4,12 @@ using System.Linq;
 
 namespace MagicEastern.ADOExt.Common.SqlServer
 {
+    /// <summary>
+    /// The SQL Server implementation of the update SQL template. Generates an
+    /// <c>UPDATE</c> statement that matches the row by its primary key values.
+    /// </summary>
+    /// <typeparam name="T">The entity type.</typeparam>
+    /// <typeparam name="TParameter">The parameter type. Must implement <see cref="IDbDataParameter" /> and have a parameterless constructor.</typeparam>
     public class SqlUpdateTemplateCommon<T, TParameter> : SqlUpdateTemplateBase<T>
         where TParameter : IDbDataParameter, new()
     {
@@ -11,6 +17,11 @@ namespace MagicEastern.ADOExt.Common.SqlServer
         private readonly ISqlResolver sqlResolver;
         private string tableName;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SqlUpdateTemplateCommon{T,TParameter}" /> class.
+        /// </summary>
+        /// <param name="context">The table adapter context for the entity.</param>
+        /// <param name="sqlResolver">The SQL resolver used to build the table name and parameters.</param>
         public SqlUpdateTemplateCommon(DBTableAdapterContext<T> context, ISqlResolver sqlResolver)
         {
             tableName = sqlResolver.GetTableName(context.Mapping.TableName, context.Mapping.Schema);
@@ -20,6 +31,14 @@ namespace MagicEastern.ADOExt.Common.SqlServer
 
 
 
+        /// <summary>
+        /// Generates the SQL statement that updates the row identified by the primary key
+        /// values of <paramref name="obj" />.
+        /// </summary>
+        /// <param name="obj">The object whose primary key values identify the row to update.</param>
+        /// <param name="setCols">The columns to include in the update.</param>
+        /// <param name="parameterSuffix">An optional suffix appended to each parameter name.</param>
+        /// <returns>The generated update SQL statement.</returns>
         public override Sql Generate(T obj, IEnumerable<IDBTableColumnMapping<T>> setCols, string parameterSuffix = null)
         {
             if (!(setCols is List<IDBTableColumnMapping<T>> cols))

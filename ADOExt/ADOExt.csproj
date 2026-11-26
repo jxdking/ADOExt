@@ -18,6 +18,7 @@
     <AssemblyName>MagicEastern.ADOExt</AssemblyName>
     <RootNamespace>MagicEastern.ADOExt</RootNamespace>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">

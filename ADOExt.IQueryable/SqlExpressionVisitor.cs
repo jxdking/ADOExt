@@ -16,8 +16,10 @@ namespace MagicEastern.ADOExt.IQueryable
     /// </summary>
     public class SqlExpressionVisitor : ExpressionVisitor
     {
+        /// <summary>Counter used to generate unique parameter names across calls.</summary>
         private static int _sequence;
 
+        /// <summary>Value types that are always emitted as bound parameters.</summary>
         private static readonly HashSet<Type> ParameterizedTypes = new HashSet<Type>
         {
             typeof(string), typeof(char), typeof(DateTime), typeof(DateTimeOffset), typeof(byte[]),
@@ -27,36 +29,54 @@ namespace MagicEastern.ADOExt.IQueryable
         };
 
         // ---- per-call state (reset in GetSqlQuery) ----
+        /// <summary>Sequence number of the current call, used in generated parameter names.</summary>
         private int _seq;
+        /// <summary>The parameter placeholder symbol used by the target database.</summary>
         private string _paraSymbol = "@";
+        /// <summary>The bound parameters collected while translating the current query.</summary>
         private List<Parameter> _parameters;
+        /// <summary>Maps a property name to its database column name.</summary>
         private Func<string, string> _getColumnName;
 
+        /// <summary>The WHERE clause being built for the current query.</summary>
         private readonly StringBuilder _where = new StringBuilder();
+        /// <summary>Scratch builder used to translate ORDER BY expressions.</summary>
         private readonly StringBuilder _scratch = new StringBuilder();
-        // Each OrderBy starts a new group placed in front of the previous ones
-        // (LINQ semantics: the last OrderBy is the primary key); ThenBy appends to the first group.
+        /// <summary>
+        /// ORDER BY groups. Each OrderBy starts a new group placed in front of the previous ones
+        /// (LINQ semantics: the last OrderBy is the primary key); ThenBy appends to the first group.
+        /// </summary>
         private readonly List<List<string>> _orderGroups = new List<List<string>>();
+        /// <summary>The number of rows to skip (OFFSET), when Skip is used.</summary>
         private int? _skip;
+        /// <summary>The maximum number of rows to return (FETCH NEXT), when Take is used.</summary>
         private int? _take;
 
-        // Nodes (by reference) that reference a lambda parameter; computed once per lambda.
+        /// <summary>Nodes (by reference) that reference a lambda parameter; computed once per lambda.</summary>
         private readonly HashSet<Expression> _dependent = new HashSet<Expression>();
+        /// <summary>Cache of evaluated parameter-independent expressions, per call.</summary>
         private readonly Dictionary<Expression, object> _evalCache = new Dictionary<Expression, object>();
+        /// <summary>Analyzer that records which nodes depend on the lambda parameter.</summary>
         private readonly DependencyAnalyzer _analyzer;
 
-        // Non-null only while a lambda body is being translated.
+        /// <summary>The target builder; non-null only while a lambda body is being translated.</summary>
         private StringBuilder _sb;
 
+        /// <summary>Initializes a new instance of the <see cref="SqlExpressionVisitor" /> class.</summary>
         public SqlExpressionVisitor()
         {
             _analyzer = new DependencyAnalyzer(_dependent);
         }
 
+        /// <summary>
+        /// Translates the LINQ expression tree into a SQL statement by appending WHERE,
+        /// ORDER BY, and OFFSET/FETCH clauses to the base query.
+        /// </summary>
         /// <param name="node">The LINQ expression tree.</param>
         /// <param name="basequery">Base select query that has neither WHERE nor ORDER BY.</param>
         /// <param name="columnNameFunc">Maps a property name to a column name.</param>
         /// <param name="parameterSymbol">SQL Server uses "@"; Oracle uses ":".</param>
+        /// <returns>The generated SQL statement, including its bound parameters.</returns>
         public Sql GetSqlQuery(Expression node, Sql basequery, Func<string, string> columnNameFunc = null, string parameterSymbol = "@")
         {
             if (node == null) throw new ArgumentNullException(nameof(node));
@@ -144,6 +164,13 @@ namespace MagicEastern.ADOExt.IQueryable
 
         #region Queryable chain
 
+        /// <summary>
+        /// Translates a method call: <see cref="System.Linq.Queryable" /> operators (Where, OrderBy, ...)
+        /// at the top level, or scalar methods (string functions, Contains) inside a predicate.
+        /// </summary>
+        /// <param name="node">The method call expression to translate.</param>
+        /// <returns>The input node, unchanged (translation writes to the target builder).</returns>
+        /// <exception cref="NotSupportedException">The method is not supported outside of a predicate.</exception>
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
             if (node.Method.DeclaringType == typeof(System.Linq.Queryable))
@@ -160,6 +187,13 @@ namespace MagicEastern.ADOExt.IQueryable
             return VisitScalarMethodCall(node);
         }
 
+        /// <summary>
+        /// Translates a <see cref="System.Linq.Queryable" /> operator (Where, OrderBy, OrderByDescending,
+        /// ThenBy, ThenByDescending, Skip, Take) into the corresponding SQL clause.
+        /// </summary>
+        /// <param name="node">The Queryable method call to translate.</param>
+        /// <returns>The input node, unchanged.</returns>
+        /// <exception cref="NotSupportedException">The Queryable operator is not supported.</exception>
         private Expression VisitQueryableCall(MethodCallExpression node)
         {
             // Visit the source first so operators are recorded in call order.
@@ -205,6 +239,9 @@ namespace MagicEastern.ADOExt.IQueryable
             return node;
         }
 
+        /// <summary>Gets the first ORDER BY group, to which ThenBy/ThenByDescending append.</summary>
+        /// <returns>The first ORDER BY group.</returns>
+        /// <exception cref="InvalidOperationException">No OrderBy has been seen yet.</exception>
         private List<string> GetCurrentOrderGroup()
         {
             if (_orderGroups.Count == 0)
@@ -215,6 +252,10 @@ namespace MagicEastern.ADOExt.IQueryable
             return _orderGroups[0];
         }
 
+        /// <summary>Unwraps a quoted expression and validates that it is a single-parameter lambda.</summary>
+        /// <param name="argument">The expression expected to be a (possibly quoted) lambda.</param>
+        /// <returns>The unwrapped lambda expression.</returns>
+        /// <exception cref="NotSupportedException">The expression is not a single-parameter lambda.</exception>
         private static LambdaExpression GetLambda(Expression argument)
         {
             while (argument.NodeType == ExpressionType.Quote)
@@ -231,6 +272,10 @@ namespace MagicEastern.ADOExt.IQueryable
             return lambda;
         }
 
+        /// <summary>Translates the ORDER BY key of an ordering operator and appends the sort direction.</summary>
+        /// <param name="node">The OrderBy/ThenBy method call to translate.</param>
+        /// <param name="direction">The sort direction suffix (" ASC" or " DESC").</param>
+        /// <returns>The ORDER BY item, including the direction.</returns>
         private string TranslateOrder(MethodCallExpression node, string direction)
         {
             _scratch.Clear();
@@ -264,6 +309,13 @@ namespace MagicEastern.ADOExt.IQueryable
 
         #region Predicate / value translation
 
+        /// <summary>
+        /// Translates a binary expression: logical operators (AND/OR), ISNULL, null comparisons
+        /// (IS [NOT] NULL), and the remaining arithmetic/comparison operators.
+        /// </summary>
+        /// <param name="node">The binary expression to translate.</param>
+        /// <returns>The input node, unchanged.</returns>
+        /// <exception cref="NotSupportedException">The binary operator is not supported.</exception>
         protected override Expression VisitBinary(BinaryExpression node)
         {
             switch (node.NodeType)
@@ -321,6 +373,10 @@ namespace MagicEastern.ADOExt.IQueryable
             return node;
         }
 
+        /// <summary>Gets the SQL operator for a binary expression type.</summary>
+        /// <param name="type">The binary expression type.</param>
+        /// <returns>The SQL operator symbol.</returns>
+        /// <exception cref="NotSupportedException">The binary operator is not supported.</exception>
         private static string GetBinaryOperator(ExpressionType type)
         {
             switch (type)
@@ -347,6 +403,9 @@ namespace MagicEastern.ADOExt.IQueryable
             }
         }
 
+        /// <summary>Writes a logical (AND/OR) expression as a parenthesized search condition.</summary>
+        /// <param name="node">The binary expression to write.</param>
+        /// <param name="sqlOperator">The SQL logical operator (" AND " or " OR ").</param>
         private void WriteLogical(BinaryExpression node, string sqlOperator)
         {
             _sb.Append('(');
@@ -356,6 +415,13 @@ namespace MagicEastern.ADOExt.IQueryable
             _sb.Append(')');
         }
 
+        /// <summary>
+        /// Translates a unary expression: NOT, negation, and transparent conversions
+        /// (e.g. int to int?, enum to int).
+        /// </summary>
+        /// <param name="node">The unary expression to translate.</param>
+        /// <returns>The input node, unchanged.</returns>
+        /// <exception cref="NotSupportedException">The unary operator is not supported.</exception>
         protected override Expression VisitUnary(UnaryExpression node)
         {
             switch (node.NodeType)
@@ -394,6 +460,13 @@ namespace MagicEastern.ADOExt.IQueryable
             }
         }
 
+        /// <summary>
+        /// Translates a member access: nullable HasValue/Value, string Length, and direct
+        /// properties of the row type (emitted as column names).
+        /// </summary>
+        /// <param name="node">The member expression to translate.</param>
+        /// <returns>The input node, unchanged.</returns>
+        /// <exception cref="NotSupportedException">The member access is not supported.</exception>
         protected override Expression VisitMember(MemberExpression node)
         {
             Type declaringType = node.Member.DeclaringType;
@@ -433,6 +506,9 @@ namespace MagicEastern.ADOExt.IQueryable
                 "Member access '" + node + "' is not supported (only direct properties of the row type).");
         }
 
+        /// <summary>Translates a conditional (ternary) expression into a CASE WHEN ... END expression.</summary>
+        /// <param name="node">The conditional expression to translate.</param>
+        /// <returns>The input node, unchanged.</returns>
         protected override Expression VisitConditional(ConditionalExpression node)
         {
             _sb.Append("(CASE WHEN ");
@@ -445,6 +521,13 @@ namespace MagicEastern.ADOExt.IQueryable
             return node;
         }
 
+        /// <summary>
+        /// Translates a scalar method call inside a predicate: LIKE methods (Contains, StartsWith,
+        /// EndsWith), IN (Contains on a collection), and string functions (ToUpper, ToLower, Trim).
+        /// </summary>
+        /// <param name="node">The method call expression to translate.</param>
+        /// <returns>The input node, unchanged.</returns>
+        /// <exception cref="NotSupportedException">The method is not supported.</exception>
         private Expression VisitScalarMethodCall(MethodCallExpression node)
         {
             MethodInfo method = node.Method;
@@ -483,6 +566,12 @@ namespace MagicEastern.ADOExt.IQueryable
             throw new NotSupportedException("Method '" + method.Name + "' is not supported.");
         }
 
+        /// <summary>Writes a SQL function call wrapping the translated operand.</summary>
+        /// <param name="prefix">The function name and opening parenthesis (e.g. "UPPER(").</param>
+        /// <param name="operand">The expression to translate inside the function.</param>
+        /// <param name="suffix">The closing parenthesis (e.g. ")").</param>
+        /// <param name="node">The input node, returned unchanged.</param>
+        /// <returns>The input node, unchanged.</returns>
         private Expression WriteFunction(string prefix, Expression operand, string suffix, Expression node)
         {
             _sb.Append(prefix);
@@ -491,6 +580,12 @@ namespace MagicEastern.ADOExt.IQueryable
             return node;
         }
 
+        /// <summary>
+        /// Translates a string LIKE method (Contains, StartsWith, EndsWith) into a LIKE predicate,
+        /// escaping wildcards in constant patterns.
+        /// </summary>
+        /// <param name="node">The method call expression to translate.</param>
+        /// <exception cref="NotSupportedException">The pattern is null.</exception>
         private void WriteLike(MethodCallExpression node)
         {
             string name = node.Method.Name;
@@ -523,6 +618,12 @@ namespace MagicEastern.ADOExt.IQueryable
             _sb.Append(')');
         }
 
+        /// <summary>
+        /// Translates a Contains call on a collection into an IN predicate with the
+        /// collection values inlined.
+        /// </summary>
+        /// <param name="node">The method call expression to translate.</param>
+        /// <exception cref="NotSupportedException">The collection is a row member or null.</exception>
         private void WriteIn(MethodCallExpression node)
         {
             // Either list.Contains(item) (instance) or Enumerable.Contains(list, item) (static).
@@ -582,6 +683,9 @@ namespace MagicEastern.ADOExt.IQueryable
             }
         }
 
+        /// <summary>Determines whether an expression already produces a SQL search condition.</summary>
+        /// <param name="node">The expression to check.</param>
+        /// <returns><c>true</c> when the expression is a search condition; otherwise <c>false</c> (a value that needs "= 1").</returns>
         private bool IsPredicate(Expression node)
         {
             if (!_dependent.Contains(node))
@@ -625,16 +729,38 @@ namespace MagicEastern.ADOExt.IQueryable
 
         #region Unsupported node types (fail loudly instead of emitting broken SQL)
 
+        /// <summary>Throws <see cref="NotSupportedException" />; object construction is not supported in predicates.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitNew(NewExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; array construction is not supported in predicates.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitNewArray(NewArrayExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; delegate invocation is not supported in predicates.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitInvocation(InvocationExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; object initializers are not supported in predicates.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitMemberInit(MemberInitExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; collection initializers are not supported in predicates.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitListInit(ListInitExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; type tests are not supported in predicates.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitTypeBinary(TypeBinaryExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; index access is not supported in predicates.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitIndex(IndexExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; a bare lambda parameter is not a value.</summary>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitParameter(ParameterExpression node) { throw Unsupported(node); }
+        /// <summary>Throws <see cref="NotSupportedException" />; nested lambdas are not supported in predicates.</summary>
+        /// <typeparam name="T">The lambda type.</typeparam>
+        /// <param name="node">The unsupported expression.</param>
         protected override Expression VisitLambda<T>(Expression<T> node) { throw Unsupported(node); }
 
+        /// <summary>Creates a <see cref="NotSupportedException" /> describing the unsupported expression.</summary>
+        /// <param name="node">The unsupported expression.</param>
+        /// <returns>The exception to throw.</returns>
         private static NotSupportedException Unsupported(Expression node)
         {
             return new NotSupportedException(
@@ -645,6 +771,9 @@ namespace MagicEastern.ADOExt.IQueryable
 
         #region Helpers
 
+        /// <summary>Determines whether a method is a string LIKE method (Contains, StartsWith, EndsWith).</summary>
+        /// <param name="method">The method to check.</param>
+        /// <returns><c>true</c> when the method is a single-string-parameter string method; otherwise <c>false</c>.</returns>
         private static bool IsLikeMethod(MethodInfo method)
         {
             if (method.DeclaringType != typeof(string)) return false;
@@ -656,11 +785,17 @@ namespace MagicEastern.ADOExt.IQueryable
             return parameters.Length == 1 && parameters[0].ParameterType == typeof(string);
         }
 
+        /// <summary>Determines whether a method is a collection Contains (translated to IN).</summary>
+        /// <param name="method">The method to check.</param>
+        /// <returns><c>true</c> when the method is a non-string Contains; otherwise <c>false</c>.</returns>
         private static bool IsInMethod(MethodInfo method)
         {
             return method.Name == "Contains" && method.DeclaringType != typeof(string);
         }
 
+        /// <summary>Strips Convert/ConvertChecked wrappers to reach the underlying expression.</summary>
+        /// <param name="node">The expression to unwrap.</param>
+        /// <returns>The innermost expression, or <c>null</c> when the input is <c>null</c>.</returns>
         private static Expression StripConvert(Expression node)
         {
             while (node != null
@@ -672,6 +807,9 @@ namespace MagicEastern.ADOExt.IQueryable
             return node;
         }
 
+        /// <summary>Determines whether an expression evaluates to null.</summary>
+        /// <param name="node">The expression to check.</param>
+        /// <returns><c>true</c> when the expression is a null constant or evaluates to null; otherwise <c>false</c>.</returns>
         private bool IsNullValue(Expression node)
         {
             node = StripConvert(node);
@@ -762,6 +900,9 @@ namespace MagicEastern.ADOExt.IQueryable
             }
         }
 
+        /// <summary>Escapes LIKE wildcards ([, %, _) using SQL Server bracket escaping.</summary>
+        /// <param name="value">The pattern to escape.</param>
+        /// <returns>The escaped pattern.</returns>
         private static string EscapeLike(string value)
         {
             if (value.IndexOfAny(new[] { '[', '%', '_' }) < 0)
@@ -773,6 +914,9 @@ namespace MagicEastern.ADOExt.IQueryable
             return value.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]");
         }
 
+        /// <summary>Adds a bound parameter and returns its placeholder in the SQL text.</summary>
+        /// <param name="value">The value to bind.</param>
+        /// <returns>The parameter placeholder (symbol plus name).</returns>
         private string AddParameter(object value)
         {
             string name = "para_" + _seq.ToString(CultureInfo.InvariantCulture)
@@ -820,20 +964,29 @@ namespace MagicEastern.ADOExt.IQueryable
         /// </summary>
         private sealed class DependencyAnalyzer : ExpressionVisitor
         {
+            /// <summary>The set that receives the nodes depending on the lambda parameter.</summary>
             private readonly HashSet<Expression> _result;
+            /// <summary>Whether a lambda parameter was found in the current subtree.</summary>
             private bool _found;
 
+            /// <summary>Initializes a new instance of the <see cref="DependencyAnalyzer" /> class.</summary>
+            /// <param name="result">The set that will receive the dependent nodes.</param>
             public DependencyAnalyzer(HashSet<Expression> result)
             {
                 _result = result;
             }
 
+            /// <summary>Analyzes the expression tree and records every node that depends on the lambda parameter.</summary>
+            /// <param name="body">The lambda body to analyze.</param>
             public void Analyze(Expression body)
             {
                 _found = false;
                 Visit(body);
             }
 
+            /// <summary>Visits a node and records it when its subtree contains a lambda parameter.</summary>
+            /// <param name="node">The node to visit.</param>
+            /// <returns>The input node, unchanged.</returns>
             public override Expression Visit(Expression node)
             {
                 if (node == null)
@@ -855,6 +1008,9 @@ namespace MagicEastern.ADOExt.IQueryable
                 return node;
             }
 
+            /// <summary>Marks that a lambda parameter was found.</summary>
+            /// <param name="node">The parameter expression.</param>
+            /// <returns>The input node, unchanged.</returns>
             protected override Expression VisitParameter(ParameterExpression node)
             {
                 _found = true;
